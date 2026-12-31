@@ -1,0 +1,15 @@
+[package]
+name = "epigraph"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Procedural dead-civilization archaeology, diachronic conlang, and weathered tablet reconstruction engine in pure Rust"
+repository = "https://github.com/MiguelGonzalezAlvarez/epigraph"
+keywords = ["archaeology", "conlang", "linguistics", "procedural-generation", "cli"]
+categories = ["command-line-utilities", "simulation"]
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
