@@ -42,3 +42,21 @@ The architecture is clean: zero third-party crates, `#![forbid(unsafe_code)]`, z
 - **AC-8**: PARTIAL (MAJOR #5, MINOR #10)
 - **AC-9**: PASS (minor edges in MINOR #11)
 - **AC-10**: PASS (minor README sync)
+
+---
+
+## Re-Review After Fix Commit `9720217`
+
+**Verdict**: **`APPROVE`**  
+**Reviewer**: Independent fresh-context read-only auditor (conversation `873005e5dd185e50d24956c3d18291ec`)
+
+All **5 `MAJOR`**, **6 `MINOR`**, and **5 `NIT`** findings were independently verified resolved with zero regressions:
+- **Checks**: `cargo fmt --check` (`0`), `cargo clippy --all-targets -- -D warnings` (`0`), `cargo test` (`26/26` unit + `4/4` integration = `30/30`), `cargo build --release --offline` (`0`).
+- **Digraph collisions**: `0/100` seeds; all 5 previously failing seeds now return `proto_similarity = 1.0` (`Champollion`).
+- **BCE dates**: `--years 5000` produces `6129 BCE → 1129 BCE` with zero `0 BCE` clamping.
+- **No-peek decoder**: `damage=0.8` drops top colophon similarity from `1.000` to `0.613`; `FinalErosion` (`t>0`) detected at `damage=0.0` (e.g., seed `9`: `P=1.000, R=0.714`); disjoint 8-concept colophons verified.
+- **SVG & terminal plates**: `0` XML/overflow/overlap issues across `300` SVGs (`50 seeds × 6 shards`); `d`/`r`/`l` glyphs distinct; uniform closed Unicode boxes (`92`-char `excavate`, `94`-char `inspect`).
+- **CLI edges**: `--damage -0.0` normalized, `--out ""` exits `2`, trailing args on `help`/`--version` exit `2`, duplicate `--proto` exits `2`, `sun=pata` calibrated to `0.393` (`Cataloger`), reverse duplicates separated into `Duplicates:`.
+
+### Acceptance Criteria Matrix (Post-Fix)
+- **AC-1 through AC-10**: **ALL `PASS`** (10/10).
