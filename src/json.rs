@@ -82,7 +82,8 @@ fn write_compact(value: &JsonValue, out: &mut String) {
         }
         JsonValue::Float(f) => {
             if f.is_finite() {
-                let _ = write!(out, "{f:.6}");
+                let normalized = if *f == 0.0 { 0.0 } else { *f };
+                let _ = write!(out, "{normalized:.6}");
             } else {
                 out.push_str("null");
             }

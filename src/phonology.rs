@@ -673,13 +673,30 @@ pub struct SoundShiftRule {
 impl SoundShiftRule {
     /// Canonical `src>dst` matching key used for hypothesis grading (zero is `0`).
     pub fn core_key(&self, inv: &PhonemeInventory) -> String {
+        if self.kind == RuleKind::Metathesis {
+            return format!(
+                "V{}>{}V",
+                inv.get(self.source).ascii,
+                inv.get(self.source).ascii
+            );
+        }
         let src = inv.get(self.source).ascii;
         let dst = self.target.map_or("0", |id| inv.get(id).ascii);
         format!("{src}>{dst}")
     }
 
-    /// Full scholarly description (`p > b / V_V`).
+    /// Full scholarly description (`p > b / V_V`, or `Vr > rV / V+r` for metathesis).
     pub fn describe(&self, inv: &PhonemeInventory) -> String {
+        if self.kind == RuleKind::Metathesis {
+            let liquid = inv.get(self.source).ascii;
+            return format!(
+                "[{} {}] {} (V{liquid} > {liquid}V / {})",
+                self.epoch,
+                self.dialect,
+                self.kind.as_str(),
+                self.env.notation()
+            );
+        }
         let src = inv.get(self.source).ascii;
         let dst = self.target.map_or("Ø", |id| inv.get(id).ascii);
         format!(
@@ -905,6 +922,54 @@ impl LanguageEvolution {
         let w2 = self.inventory.render_ascii(self.word(epoch, dialect, s));
         format!("{}-{}", capitalize(&w1), capitalize(&w2))
     }
+
+    /// Returns ordered sound-shift rules active up through `(epoch, dialect)`.
+    pub fn rules_for(&self, epoch: Epoch, dialect: Dialect) -> Vec<&SoundShiftRule> {
+        self.rules
+            .iter()
+            .filter(|r| {
+                let epoch_ok = r.epoch <= epoch;
+                let dialect_ok = match dialect {
+                    Dialect::Proto => r.dialect == Dialect::Proto,
+                    Dialect::Coastal => matches!(r.dialect, Dialect::Proto | Dialect::Coastal),
+                    Dialect::Highland => matches!(r.dialect, Dialect::Proto | Dialect::Highland),
+                };
+                epoch_ok && dialect_ok
+            })
+            .collect()
+    }
+
+    /// Returns single-segment, dialect-divergent rules that actually alter at least one word.
+    /// Shared `Proto` rules (which affect Coastal and Highland equally) and vacuous rules are excluded.
+    pub fn active_divergent_rules(&self) -> Vec<&SoundShiftRule> {
+        let inv = &self.inventory;
+        let base_lex = &self.proto.lexicon;
+        let early_shared: Vec<&SoundShiftRule> = self
+            .rules
+            .iter()
+            .filter(|r| r.epoch == Epoch::Early && r.dialect == Dialect::Proto)
+            .collect();
+        let early_lex = apply_rule_chain(base_lex, &early_shared, inv);
+
+        let mut active = Vec::new();
+        for dialect in [Dialect::Coastal, Dialect::Highland] {
+            let mut current = early_lex.clone();
+            for epoch in [Epoch::Middle, Epoch::Late] {
+                for rule in self
+                    .rules
+                    .iter()
+                    .filter(|r| r.epoch == epoch && r.dialect == dialect)
+                {
+                    let changed = current.values().any(|w| rule.apply(w, inv) != *w);
+                    current = apply_rule_chain(&current, &[rule], inv);
+                    if changed && rule.kind != RuleKind::Metathesis {
+                        active.push(rule);
+                    }
+                }
+            }
+        }
+        active
+    }
 }
 
 fn capitalize(s: &str) -> String {
@@ -913,6 +978,15 @@ fn capitalize(s: &str) -> String {
         None => String::new(),
         Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
     }
+}
+
+/// Returns `true` if `prev` followed by `next` would merge visually into a digraph token
+/// (`sh`, `ng`, `dh`, `gh`, `ch`) during greedy ASCII parsing.
+fn forms_forbidden_digraph(prev: PhonemeId, next: PhonemeId, inv: &PhonemeInventory) -> bool {
+    matches!(
+        (inv.get(prev).ascii, inv.get(next).ascii),
+        ("s", "h") | ("n", "g") | ("d", "h") | ("g", "h") | ("c", "h")
+    )
 }
 
 /// Generates a complete proto-language and diachronic sound-shift evolution.
@@ -938,7 +1012,7 @@ pub fn generate_evolution(rng: &mut Rng) -> LanguageEvolution {
 
     let mut used_words: Vec<Vec<PhonemeId>> = Vec::new();
     let mut make_word = |rng: &mut Rng, max_syl: usize| -> Vec<PhonemeId> {
-        for _ in 0..32 {
+        for _ in 0..64 {
             let syls = if max_syl <= 1 {
                 1
             } else {
@@ -947,7 +1021,13 @@ pub fn generate_evolution(rng: &mut Rng) -> LanguageEvolution {
             let mut w = Vec::new();
             for s_idx in 0..syls {
                 if s_idx > 0 || rng.chance(0.92) {
-                    w.push(consonants[rng.range_usize(consonants.len())]);
+                    let mut onset = consonants[rng.range_usize(consonants.len())];
+                    if let Some(&prev) = w.last() {
+                        if forms_forbidden_digraph(prev, onset, &inv) {
+                            onset = inv.id("t");
+                        }
+                    }
+                    w.push(onset);
                 }
                 w.push(vowels[rng.range_usize(vowels.len())]);
                 if rng.chance(0.38) {
@@ -959,8 +1039,19 @@ pub fn generate_evolution(rng: &mut Rng) -> LanguageEvolution {
                 return w;
             }
         }
-        let fallback = vec![consonants[0], vowels[0], codas[0]];
-        fallback
+        // Deterministic unique fallback if random sampling hits collisions.
+        for &c1 in &consonants {
+            for &v1 in &vowels {
+                for &c2 in &codas {
+                    let cand = vec![c1, v1, c2];
+                    if !used_words.contains(&cand) {
+                        used_words.push(cand.clone());
+                        return cand;
+                    }
+                }
+            }
+        }
+        vec![consonants[0], vowels[0], codas[0]]
     };
 
     let mut lexicon = BTreeMap::new();
@@ -1027,7 +1118,7 @@ pub fn generate_evolution(rng: &mut Rng) -> LanguageEvolution {
     let middle_highland = apply_rule_chain(&early_evolved, &middle_highland_rules, &inv);
     lexicons.insert((Epoch::Middle, Dialect::Coastal), middle_coastal.clone());
     lexicons.insert((Epoch::Middle, Dialect::Highland), middle_highland.clone());
-    lexicons.insert((Epoch::Middle, Dialect::Proto), early_evolved);
+    lexicons.insert((Epoch::Middle, Dialect::Proto), early_evolved.clone());
 
     let late_coastal_rules: Vec<&SoundShiftRule> = rules
         .iter()
@@ -1046,7 +1137,7 @@ pub fn generate_evolution(rng: &mut Rng) -> LanguageEvolution {
     let late_highland = apply_rule_chain(&middle_highland, &late_highland_rules, &inv);
     lexicons.insert((Epoch::Late, Dialect::Coastal), late_coastal);
     lexicons.insert((Epoch::Late, Dialect::Highland), late_highland);
-    lexicons.insert((Epoch::Late, Dialect::Proto), middle_coastal);
+    lexicons.insert((Epoch::Late, Dialect::Proto), early_evolved);
 
     LanguageEvolution {
         inventory: inv,

@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 
 use crate::artifacts::{Artifact, DamageKind, GlyphSlot, Material};
 use crate::phonology::{
-    Articulation, Manner, Phoneme, PhonemeInventory, Place, VowelBackness, VowelHeight,
+    Articulation, LanguageEvolution, Manner, Phoneme, PhonemeInventory, Place, VowelBackness,
+    VowelHeight,
 };
 use crate::rng::Rng;
 use crate::ExcavationSite;
@@ -59,17 +60,15 @@ pub fn glyph_char(phoneme: &Phoneme) -> char {
 
 /// Renders the full 6-stratum excavation cross-section for terminal output.
 pub fn render_strata_ascii(site: &ExcavationSite) -> String {
+    const INNER: usize = 90;
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "╔══════════════════════════════════════════════════════════════════════════╗"
-    );
+    let _ = writeln!(out, "╔{}╗", "═".repeat(INNER));
     let site_line = format!(
-        "  SITE: {:<32}  SEED: {}",
-        truncate_chars(&site.evolution.proto.name, 32),
+        "  SITE: {:<40}  SEED: {}",
+        truncate_chars(&site.evolution.proto.name, 40),
         site.config.seed
     );
-    let _ = writeln!(out, "║{}║", pad_chars(&site_line, 74));
+    let _ = writeln!(out, "║{}║", pad_chars(&site_line, INNER));
     let span_line = format!(
         "  SPAN: {} yrs ({} BCE → {} BCE)  DAMAGE: {:>4.0}%  NUMERALS: {}",
         site.history.total_years,
@@ -84,11 +83,8 @@ pub fn render_strata_ascii(site: &ExcavationSite) -> String {
             "base-20"
         }
     );
-    let _ = writeln!(out, "║{}║", pad_chars(&span_line, 74));
-    let _ = writeln!(
-        out,
-        "╠══════════════════════════════════════════════════════════════════════════╣"
-    );
+    let _ = writeln!(out, "║{}║", pad_chars(&span_line, INNER));
+    let _ = writeln!(out, "╠{}╣", "═".repeat(INNER));
 
     // Display youngest stratum (I) on top down to oldest (VI) on the bottom.
     for stratum in site.history.strata.iter().rev() {
@@ -98,24 +94,22 @@ pub fn render_strata_ascii(site: &ExcavationSite) -> String {
             .filter(|a| a.stratum_index == stratum.index)
             .map(|a| format!("{} {} ({})", a.kind.marker(), a.id, a.kind.as_str()))
             .collect::<Vec<_>>()
-            .join("  ");
+            .join("   ");
         let row1 = format!(
-            " {:>3}-{:<3}cm │ Stratum {:<3} [{:<6}] │ C14: {:>4}±{:<2} BCE │ Ruler: {:<10}",
+            " {:>3}-{:<3}cm │ Stratum {:<3} [{:<6}] │ C14: {:>4}±{:<2} BCE │ Ruler: {}",
             stratum.depth_end_cm,
             stratum.depth_start_cm,
             stratum.label,
             stratum.epoch.as_str(),
             stratum.c14_bce_center,
             stratum.c14_sigma_years,
-            truncate_chars(&stratum.ruler.name, 10)
+            stratum.ruler.name
         );
-        let _ = writeln!(out, "║{} ║", pad_chars(&row1, 73));
-        let row2 = format!(
-            "           │ soil: {:<26} │ {:<24}",
-            truncate_chars(stratum.soil, 26),
-            truncate_chars(&finds, 24)
-        );
-        let _ = writeln!(out, "║{} ║", pad_chars(&row2, 73));
+        let _ = writeln!(out, "║{}║", pad_chars(&row1, INNER));
+        let row2 = format!("           │ soil: {}", stratum.soil);
+        let _ = writeln!(out, "║{}║", pad_chars(&row2, INNER));
+        let row3 = format!("           │ finds: {finds}");
+        let _ = writeln!(out, "║{}║", pad_chars(&row3, INNER));
         for ev in &stratum.events {
             let ev_row = format!(
                 "           │   yr {:>4}: {} ({})",
@@ -123,19 +117,13 @@ pub fn render_strata_ascii(site: &ExcavationSite) -> String {
                 ev.kind.as_str(),
                 ev.dialect.as_str(),
             );
-            let _ = writeln!(out, "║{} ║", pad_chars(&ev_row, 73));
+            let _ = writeln!(out, "║{}║", pad_chars(&ev_row, INNER));
         }
         if stratum.index > 0 {
-            let _ = writeln!(
-                out,
-                "╟───────────┴──────────────────────────────────────────────────────────────╢"
-            );
+            let _ = writeln!(out, "╟───────────┴{}╢", "─".repeat(INNER - 12));
         }
     }
-    let _ = writeln!(
-        out,
-        "╚══════════════════════════════════════════════════════════════════════════╝"
-    );
+    let _ = writeln!(out, "╚{}╝", "═".repeat(INNER));
     let _ = writeln!(
         out,
         "Markers: ◆ Stele   ▤ Ledger   ◉ Almanac   ≋ Lament   ◫ Colophon"
@@ -144,44 +132,35 @@ pub fn render_strata_ascii(site: &ExcavationSite) -> String {
 }
 
 /// Renders an individual weathered stone tablet plate in Unicode box-drawing style.
-pub fn render_tablet_ascii(artifact: &Artifact, inv: &PhonemeInventory, reveal: bool) -> String {
-    let mut out = String::new();
-    let header_tag = format!(
-        "━━ {}  {}  [{}] ",
-        artifact.id,
-        artifact.kind.marker(),
-        artifact.material.as_str()
-    );
-    let fill_len = 74usize.saturating_sub(header_tag.chars().count());
-    let _ = writeln!(out, "┏{}{}┓", header_tag, "━".repeat(fill_len));
-    let _ = writeln!(out, "┃ Title:   {}", artifact.title);
-    let _ = writeln!(
-        out,
-        "┃ Horizon: Stratum {} ({} / {})  ·  Year {}  ·  C14: {}±{} BCE",
+pub fn render_tablet_ascii(
+    artifact: &Artifact,
+    evolution: &LanguageEvolution,
+    reveal: bool,
+) -> String {
+    let inv = &evolution.inventory;
+    let mut body: Vec<String> = Vec::new();
+    body.push(format!(" Title:   {}", artifact.title));
+    body.push(format!(
+        " Horizon: Stratum {} ({} / {})  ·  Year {}  ·  C14: {}±{} BCE",
         artifact.stratum_label,
         artifact.epoch,
         artifact.dialect,
         artifact.year,
         artifact.c14_bce_center,
         artifact.c14_sigma_years
-    );
-    let _ = writeln!(
-        out,
-        "┃ Damage:  {}/{} slots illegible ({:.1}%)  ·  Copy gen: {}",
+    ));
+    body.push(format!(
+        " Damage:  {}/{} slots illegible ({:.1}%)  ·  Copy gen: {}",
         artifact.damaged_slots,
         artifact.total_slots,
         artifact.lacuna_ratio() * 100.0,
         artifact.copy_generations
-    );
-    let _ = writeln!(
-        out,
-        "┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫"
-    );
-    let _ = writeln!(
-        out,
-        "┃ INSCRIBED SURFACE (featural glyphs / transliteration):"
-    );
+    ));
 
+    let mut sections: Vec<(Option<&str>, Vec<String>)> = vec![(None, body)];
+
+    let mut surface_rows =
+        vec![" INSCRIBED SURFACE (featural glyphs / transliteration):".to_string()];
     for (l_idx, line) in artifact.surface_lines.iter().enumerate() {
         let mut glyphs = String::new();
         let mut ascii = String::new();
@@ -204,36 +183,36 @@ pub fn render_tablet_ascii(artifact: &Artifact, inv: &PhonemeInventory, reveal: 
                 }
             }
         }
-        let _ = writeln!(out, "┃  L{}  {}", l_idx + 1, glyphs);
-        let _ = writeln!(out, "┃      [{ascii}]");
+        surface_rows.push(format!("  L{}  {}", l_idx + 1, glyphs));
+        surface_rows.push(format!("      [{ascii}]"));
     }
 
     if !artifact.colophon_pairs.is_empty() {
-        let _ = writeln!(out, "┃");
-        let _ = writeln!(out, "┃ BILINGUAL COLOPHON REGISTER (Coastal ⇔ Highland):");
+        surface_rows.push(String::new());
+        surface_rows.push(format!(
+            " BILINGUAL COLOPHON REGISTER ({} Coastal ⇔ Highland):",
+            artifact.epoch
+        ));
         for (p_idx, pair) in artifact.colophon_pairs.iter().enumerate() {
             let c_g = surface_glyphs(&pair.coastal.slots, inv);
             let h_g = surface_glyphs(&pair.highland.slots, inv);
-            let _ = writeln!(
-                out,
-                "┃  P{:02}  {} ({})  ⇔  {} ({})",
+            surface_rows.push(format!(
+                "  P{:02}  {} ({})  ⇔  {} ({})",
                 p_idx + 1,
                 c_g,
                 pair.coastal.render_ascii(inv),
                 h_g,
                 pair.highland.render_ascii(inv)
-            );
+            ));
         }
     }
-
-    let _ = writeln!(out, "┃");
-    let _ = writeln!(out, "┃ Note: {}", artifact.marginalia);
+    surface_rows.push(String::new());
+    surface_rows.push(format!(" Note: {}", artifact.marginalia));
+    sections.push((Some("SURFACE"), surface_rows));
 
     if reveal {
-        let _ = writeln!(
-            out,
-            "┣━━ REVEALED GROUND TRUTH (hidden from solver) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫"
-        );
+        let mut truth_rows = Vec::new();
+        truth_rows.push(" Post-copy pre-burial text (with IPA):".to_string());
         for (l_idx, (words, glosses)) in artifact
             .ground_truth_lines
             .iter()
@@ -243,27 +222,99 @@ pub fn render_tablet_ascii(artifact: &Artifact, inv: &PhonemeInventory, reveal: 
             let rendered_words: Vec<String> = words
                 .iter()
                 .zip(glosses.iter())
-                .map(|(w, g)| format!("{} ({g})", inv.render_ascii(w)))
+                .map(|(w, g)| format!("{} /{}/ ({g})", inv.render_ascii(w), inv.render_ipa(w)))
                 .collect();
-            let _ = writeln!(out, "┃  L{}  {}", l_idx + 1, rendered_words.join("  "));
+            truth_rows.push(format!("  L{}  {}", l_idx + 1, rendered_words.join("  ")));
         }
-        if artifact.scribal_edits.is_empty() {
-            let _ = writeln!(out, "┃  Scribal edits: none recorded");
-        } else {
-            for edit in &artifact.scribal_edits {
-                let _ = writeln!(
-                    out,
-                    "┃  Scribal gen {}: {} — {}",
-                    edit.generation, edit.kind, edit.detail
-                );
+
+        if artifact.canonical_lines != artifact.ground_truth_lines {
+            truth_rows.push(" Canonical dialect forms (prior to scribal copying):".to_string());
+            for (l_idx, (words, glosses)) in artifact
+                .canonical_lines
+                .iter()
+                .zip(artifact.ground_truth_glosses.iter())
+                .enumerate()
+            {
+                let rendered_words: Vec<String> = words
+                    .iter()
+                    .zip(glosses.iter())
+                    .map(|(w, g)| format!("{} ({g})", inv.render_ascii(w)))
+                    .collect();
+                truth_rows.push(format!("  L{}  {}", l_idx + 1, rendered_words.join("  ")));
             }
         }
+
+        if artifact.scribal_edits.is_empty() {
+            truth_rows.push(" Scribal edits: none recorded".to_string());
+        } else {
+            for edit in &artifact.scribal_edits {
+                truth_rows.push(format!(
+                    " Scribal gen {}: {} — {}",
+                    edit.generation, edit.kind, edit.detail
+                ));
+            }
+        }
+
+        truth_rows.push(" Active diachronic rules up to this horizon:".to_string());
+        let active_rules = evolution.rules_for(artifact.epoch, artifact.dialect);
+        for rule in active_rules {
+            truth_rows.push(format!("  · {}", rule.describe(inv)));
+        }
+
+        if !evolution.semantic_shifts.is_empty() {
+            truth_rows.push(" Recorded semantic drift:".to_string());
+            for shift in &evolution.semantic_shifts {
+                truth_rows.push(format!(
+                    "  · [{}] {} → {}",
+                    shift.dialect, shift.concept, shift.new_meaning
+                ));
+            }
+        }
+
+        sections.push((
+            Some("REVEALED GROUND TRUTH (hidden from solver)"),
+            truth_rows,
+        ));
     }
 
-    let _ = writeln!(
-        out,
-        "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"
+    let header_tag = format!(
+        "━━ {}  {}  [{}] ",
+        artifact.id,
+        artifact.kind.marker(),
+        artifact.material.as_str()
     );
+    let max_row = sections
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .map(|r| r.chars().count())
+        .max()
+        .unwrap_or(0);
+    let inner = max_row
+        .max(header_tag.chars().count() + 4)
+        .max(76)
+        .saturating_add(1);
+
+    let mut out = String::new();
+    let top_fill = inner.saturating_sub(header_tag.chars().count());
+    let _ = writeln!(out, "┏{}{}┓", header_tag, "━".repeat(top_fill));
+    for (idx, (label, rows)) in sections.iter().enumerate() {
+        if idx > 0 {
+            match label {
+                Some(title) if *title != "SURFACE" => {
+                    let prefix = format!("━━ {title} ");
+                    let fill = inner.saturating_sub(prefix.chars().count());
+                    let _ = writeln!(out, "┣{}{}┫", prefix, "━".repeat(fill));
+                }
+                _ => {
+                    let _ = writeln!(out, "┣{}┫", "━".repeat(inner));
+                }
+            }
+        }
+        for row in rows {
+            let _ = writeln!(out, "┃{}┃", pad_chars(row, inner));
+        }
+    }
+    let _ = writeln!(out, "┗{}┛", "━".repeat(inner));
     out
 }
 
@@ -302,9 +353,54 @@ fn pad_chars(s: &str, width: usize) -> String {
 
 /// Exports a standalone chiseled SVG museum plate of an excavated artifact.
 pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String {
-    let width = 920u32;
-    let extra_rows = artifact.colophon_pairs.len();
-    let height = 430u32 + (extra_rows as u32) * 34;
+    let header = format!(
+        "{}  ·  {} ({})  ·  Stratum {}  ·  {}±{} BCE",
+        artifact.id,
+        artifact.title,
+        artifact.material.as_str(),
+        artifact.stratum_label,
+        artifact.c14_bce_center,
+        artifact.c14_sigma_years
+    );
+    let footer = format!(
+        "Damage: {}/{} ({:.1}%)  ·  {}",
+        artifact.damaged_slots,
+        artifact.total_slots,
+        artifact.lacuna_ratio() * 100.0,
+        artifact.marginalia
+    );
+
+    // Pre-compute required canvas width and wrapped surface height so nothing overflows.
+    let header_need = (header.chars().count() as f64) * (13.0 * 0.65 + 0.5) + 220.0;
+    let footer_need = (footer.chars().count() as f64) * (11.0 * 0.65) + 260.0;
+    let width = (header_need.max(footer_need).max(960.0).ceil() as u32).min(1360);
+    let border_right = (width - 82) as f64;
+    let glyph_wrap_x = border_right - 46.0;
+
+    // Wrap footer lines cleanly if marginalia is very long (e.g. Ledger positional tallies).
+    let max_footer_chars = (((width as f64) - 245.0) / (11.0 * 0.64)).floor().max(50.0) as usize;
+    let footer_lines = wrap_text(&footer, max_footer_chars);
+
+    let mut content_height = 166.0f64;
+    for line in &artifact.surface_lines {
+        let mut x = 142.0f64;
+        for word in line {
+            for _ in &word.slots {
+                x += 26.0;
+                if x > glyph_wrap_x {
+                    x = 142.0;
+                    content_height += 38.0;
+                }
+            }
+            x += 18.0;
+        }
+        content_height += 58.0;
+    }
+    if !artifact.colophon_pairs.is_empty() {
+        content_height += 28.0 + (artifact.colophon_pairs.len() as f64) * 32.0;
+    }
+    let footer_pad = 86.0 + (footer_lines.len().saturating_sub(1) as f64) * 16.0;
+    let height = ((content_height + 52.0 + footer_pad).ceil() as u32).max(460);
 
     let (fill_top, fill_bot, stroke_col, ink_col, accent_col) = match artifact.material {
         Material::Basalt => ("#36383d", "#232529", "#52565e", "#ece6d8", "#c8a96e"),
@@ -340,12 +436,21 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
         r##"  <rect x="0" y="0" width="{width}" height="{height}" fill="#171614"/>"##
     );
 
-    // Chiseled irregular stone slab polygon.
-    let slab_bot = height - 76;
+    // Chiseled irregular stone slab polygon scaled to dynamic canvas width/height.
+    let slab_bot = height - (footer_pad.ceil() as u32);
+    let w_f = width as f64;
     let slab_pts = format!(
-        "58,52 190,42 460,48 730,40 864,58 874,{} 852,{slab_bot} 612,{} 290,{} 64,{slab_bot} 44,210",
+        "58,52 {:.0},42 {:.0},48 {:.0},40 {:.0},58 {:.0},{} {:.0},{slab_bot} {:.0},{} {:.0},{} 64,{slab_bot} 44,210",
+        w_f * 0.21,
+        w_f * 0.50,
+        w_f * 0.79,
+        w_f - 56.0,
+        w_f - 46.0,
         height / 2,
+        w_f - 68.0,
+        w_f * 0.67,
         slab_bot + 10,
+        w_f * 0.31,
         slab_bot - 4
     );
     let _ = writeln!(
@@ -356,23 +461,15 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
     // Recessed register border inside slab.
     let _ = writeln!(
         svg,
-        r#"  <rect x="82" y="84" width="756" height="{}" rx="4" fill="none" stroke="{accent_col}" stroke-opacity="0.45" stroke-width="1.5"/>"#,
-        slab_bot - 118
+        r#"  <rect x="82" y="84" width="{}" height="{}" rx="4" fill="none" stroke="{accent_col}" stroke-opacity="0.45" stroke-width="1.5"/>"#,
+        width - 164,
+        slab_bot - 114
     );
 
-    // Header label.
-    let header = format!(
-        "{}  ·  {} ({})  ·  Stratum {}  ·  {}±{} BCE",
-        artifact.id,
-        artifact.title,
-        artifact.material.as_str(),
-        artifact.stratum_label,
-        artifact.c14_bce_center,
-        artifact.c14_sigma_years
-    );
+    // Header label sized cleanly inside recessed frame.
     let _ = writeln!(
         svg,
-        r#"  <text x="102" y="114" fill="{accent_col}" font-family="monospace" font-size="14" letter-spacing="1.2">{}</text>"#,
+        r#"  <text x="102" y="114" fill="{accent_col}" font-family="monospace" font-size="13" letter-spacing="0.4">{}</text>"#,
         xml_escape(&header)
     );
 
@@ -389,7 +486,7 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
             for slot in &word.slots {
                 draw_svg_slot(&mut svg, x, y - 12.0, *slot, inv, ink_col, accent_col);
                 x += 26.0;
-                if x > 805.0 {
+                if x > glyph_wrap_x {
                     x = 142.0;
                     y += 38.0;
                 }
@@ -414,7 +511,8 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
     if !artifact.colophon_pairs.is_empty() {
         let _ = writeln!(
             svg,
-            r#"  <text x="102" y="{y:.1}" fill="{accent_col}" font-family="monospace" font-size="12" letter-spacing="1">BILINGUAL COLOPHON (COASTAL ⇔ HIGHLAND)</text>"#
+            r#"  <text x="102" y="{y:.1}" fill="{accent_col}" font-family="monospace" font-size="12" letter-spacing="0.8">BILINGUAL COLOPHON ({} COASTAL ⇔ HIGHLAND)</text>"#,
+            artifact.epoch.as_str().to_ascii_uppercase()
         );
         y += 28.0;
         for pair in &artifact.colophon_pairs {
@@ -453,12 +551,13 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
     } else {
         1 + ((artifact.lacuna_ratio() * 4.0).round() as usize)
     };
+    let crack_span_x = (w_f - 180.0).max(200.0);
     for _ in 0..crack_count {
-        let mut cx = 90.0 + crack_rng.next_f64() * 720.0;
+        let mut cx = 90.0 + crack_rng.next_f64() * crack_span_x;
         let mut cy = 48.0 + crack_rng.next_f64() * 90.0;
         let mut pts = format!("{cx:.1},{cy:.1}");
         for _ in 0..6 {
-            cx = (cx + (crack_rng.next_f64() - 0.5) * 90.0).clamp(56.0, 860.0);
+            cx = (cx + (crack_rng.next_f64() - 0.5) * 90.0).clamp(56.0, w_f - 60.0);
             cy = (cy + 30.0 + crack_rng.next_f64() * 60.0).clamp(48.0, slab_bot as f64);
             let _ = write!(pts, " {cx:.1},{cy:.1}");
         }
@@ -468,8 +567,8 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
         );
     }
 
-    // Museum scale bar & caption footer.
-    let foot_y = height - 42;
+    // Museum scale bar & wrapped caption footer.
+    let foot_y = slab_bot + 30;
     let _ = writeln!(
         svg,
         r##"  <rect x="58" y="{foot_y}" width="120" height="6" fill="#d9cbb0"/>"##
@@ -483,21 +582,39 @@ pub fn render_tablet_svg(artifact: &Artifact, inv: &PhonemeInventory) -> String 
         r##"  <text x="58" y="{}" fill="#cfc4b0" font-family="monospace" font-size="11">10 cm</text>"##,
         foot_y + 22
     );
-    let footer = format!(
-        "Damage: {}/{} ({:.1}%)  ·  {}",
-        artifact.damaged_slots,
-        artifact.total_slots,
-        artifact.lacuna_ratio() * 100.0,
-        artifact.marginalia
-    );
-    let _ = writeln!(
-        svg,
-        r##"  <text x="210" y="{}" fill="#cfc4b0" font-family="monospace" font-size="11">{}</text>"##,
-        foot_y + 10,
-        xml_escape(&footer)
-    );
+    for (idx, fline) in footer_lines.iter().enumerate() {
+        let _ = writeln!(
+            svg,
+            r##"  <text x="210" y="{}" fill="#cfc4b0" font-family="monospace" font-size="11">{}</text>"##,
+            foot_y + 10 + (idx as u32) * 16,
+            xml_escape(fline)
+        );
+    }
     let _ = writeln!(svg, "</svg>");
     svg
+}
+
+fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+        } else if current.chars().count() + 1 + word.chars().count() <= max_chars {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(current);
+            current = word.to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 /// Renders an articulatory vector glyph directly from phonetic features.
@@ -640,24 +757,56 @@ fn draw_svg_slot(
                         svg,
                         r#"  <path d="{path}" fill="none" stroke="{ink}" stroke-width="1.8" stroke-linecap="square"/>"#
                     );
-                    if matches!(manner, Manner::Fricative | Manner::Affricate) {
-                        let _ = writeln!(
-                            svg,
-                            r#"  <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{ink}" stroke-width="1.4"/>"#,
-                            x + 3.0,
-                            y + 13.0,
-                            x + 14.0,
-                            y + 13.0
-                        );
-                    } else if matches!(manner, Manner::Nasal) {
-                        let _ = writeln!(
-                            svg,
-                            r#"  <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{ink}" stroke-width="1.2"/>"#,
-                            x + 2.0,
-                            y + 1.5,
-                            x + 15.0,
-                            y + 1.5
-                        );
+                    match manner {
+                        Manner::Fricative | Manner::Affricate => {
+                            let _ = writeln!(
+                                svg,
+                                r#"  <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{ink}" stroke-width="1.4"/>"#,
+                                x + 3.0,
+                                y + 13.0,
+                                x + 14.0,
+                                y + 13.0
+                            );
+                        }
+                        Manner::Nasal => {
+                            let _ = writeln!(
+                                svg,
+                                r#"  <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{ink}" stroke-width="1.2"/>"#,
+                                x + 2.0,
+                                y + 1.5,
+                                x + 15.0,
+                                y + 1.5
+                            );
+                        }
+                        Manner::Rhotic => {
+                            let _ = writeln!(
+                                svg,
+                                r#"  <polyline points="{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}" fill="none" stroke="{ink}" stroke-width="1.3"/>"#,
+                                x + 2.0,
+                                y + 13.5,
+                                x + 6.0,
+                                y + 10.5,
+                                x + 10.5,
+                                y + 15.0,
+                                x + 15.0,
+                                y + 12.0
+                            );
+                        }
+                        Manner::Lateral => {
+                            let _ = writeln!(
+                                svg,
+                                r#"  <path d="M {:.1},{:.1} L {:.1},{:.1} M {:.1},{:.1} L {:.1},{:.1}" fill="none" stroke="{ink}" stroke-width="1.3"/>"#,
+                                x + 2.5,
+                                y + 7.5,
+                                x + 2.5,
+                                y + 15.5,
+                                x + 14.5,
+                                y + 7.5,
+                                x + 14.5,
+                                y + 15.5
+                            );
+                        }
+                        Manner::Stop => {}
                     }
                     if voiced {
                         let _ = writeln!(
@@ -702,10 +851,36 @@ mod tests {
             damage: 0.35,
         });
         let art = &site.artifacts[0];
-        let surface = render_tablet_ascii(art, &site.evolution.inventory, false);
-        let revealed = render_tablet_ascii(art, &site.evolution.inventory, true);
+        let surface = render_tablet_ascii(art, &site.evolution, false);
+        let revealed = render_tablet_ascii(art, &site.evolution, true);
         assert!(!surface.contains("REVEALED GROUND TRUTH"));
         assert!(revealed.contains("REVEALED GROUND TRUTH"));
+        assert!(revealed.contains("Active diachronic rules"));
+        assert!(revealed.contains("Recorded semantic drift"));
+    }
+
+    #[test]
+    fn svg_glyphs_differentiate_d_r_and_l() {
+        let inv = PhonemeInventory::standard();
+        let render_one = |tok: &str| {
+            let mut s = String::new();
+            draw_svg_slot(
+                &mut s,
+                10.0,
+                10.0,
+                GlyphSlot::Intact(inv.id(tok)),
+                &inv,
+                "#fff",
+                "#fa0",
+            );
+            s
+        };
+        let gd = render_one("d");
+        let gr = render_one("r");
+        let gl = render_one("l");
+        assert_ne!(gd, gr);
+        assert_ne!(gd, gl);
+        assert_ne!(gr, gl);
     }
 
     #[test]

@@ -10,17 +10,17 @@ Given any 64-bit world seed, `epigraph` synthesizes an entire vanished civilizat
 
 ## How It Works
 
-Every subsystem is strictly deterministic for a given `(seed, years, damage)` tuple, uses `BTreeMap`/`BTreeSet` everywhere (no `HashMap` nondeterminism), and encodes words internally as typed `PhonemeId` indices rather than raw UTF-8 strings.
+Every subsystem is strictly deterministic for a given `(seed, years, damage)` tuple, uses `BTreeMap`/`BTreeSet` everywhere (no `HashMap` nondeterminism), and encodes words internally as typed `PhonemeId` indices rather than raw UTF-8 strings. Digraph-forming consonant clusters (`s+h`, `n+g`, `d+h`, `g+h`, `c+h`) are prevented during lexical generation so ASCII transliterations round-trip unambiguously.
 
 | Module | Responsibility |
 | --- | --- |
 | [`src/rng.rs`](./src/rng.rs) | Portable `SplitMix64` PRNG with salted stream derivation (safe for `seed = 0` and `u64::MAX`). |
-| [`src/phonology.rs`](./src/phonology.rs) | 25-phoneme articulatory inventory (place, manner, voicing, vowel height/backness/rounding), 48-concept proto-lexicon, base-12/base-20 positional numerals, ordered diachronic sound shifts (`Lenition`, `VowelShift`, `Palatalization`, `FinalErosion`, `NasalAssimilation`, `Metathesis`), and semantic drift across `Early -> Middle -> Late` epochs and `Coastal`/`Highland` dialects. |
-| [`src/history.rs`](./src/history.rs) | Six contiguous stratigraphic layers (`VI` deepest/oldest to `I` surface), radiocarbon BCE horizons, epoch-named rulers, historical events (founding, schism, treaty, kiln fire, drought, burial), and Saros-like solar eclipse cycles. |
-| [`src/artifacts.rs`](./src/artifacts.rs) | Generates 12 inscribed shards covering all 5 genres (`Stele`, `Ledger`, `Almanac`, `Lament`, bilingual `Colophon`), ancient scribal copying errors (dittography, haplography, transposition), and monotonic per-glyph physical erosion (`erosion`, `spalling`, `char`, `fracture`). Exposes `SurfaceArtifact` stripping all ground truth for compile-time no-peek safety. |
-| [`src/script.rs`](./src/script.rs) | Articulatory featural Unicode glyphs, aligned Unicode box-drawing excavation/tablet plates, and XML-escaped chiseled vector SVG museum plate export. |
-| [`src/decoder.rs`](./src/decoder.rs) | Phonological feature-weighted Levenshtein edit distance, no-peek cognate mining, empirical sound-correspondence inference, automated comparative reconstruction (`--auto`), strict rule/proto hypothesis parsing, and grading (`Initiate`, `Cataloger`, `Epigrapher`, `Champollion`). |
-| [`src/json.rs`](./src/json.rs) | Minimal pure-`std` deterministic JSON serializer with full string escaping and sorted keys. |
+| [`src/phonology.rs`](./src/phonology.rs) | 25-phoneme articulatory inventory (ASCII + IPA, place, manner, voicing, vowel height/backness/rounding), 48-concept proto-lexicon, base-12/base-20 positional numerals, ordered diachronic sound shifts (`Lenition`, `VowelShift`, `Palatalization`, `FinalErosion`, `NasalAssimilation`, `Metathesis`), and semantic drift across `Early -> Middle -> Late` epochs and `Coastal`/`Highland` dialects. |
+| [`src/history.rs`](./src/history.rs) | Six contiguous stratigraphic layers (`VI` deepest/oldest to `I` surface), calibrated radiocarbon BCE horizons (never clamped to `0 BCE`), epoch-named rulers, historical events (founding, schism, treaty, kiln fire, drought, burial), and Saros-like solar eclipse cycles. |
+| [`src/artifacts.rs`](./src/artifacts.rs) | Generates 12 inscribed shards covering all 5 genres (`Stele`, `Ledger`, `Almanac`, `Lament`, bilingual `Colophon` with disjoint concept windows matching stratum epoch), ancient scribal copying errors (dittography, haplography, transposition) preserved separately from canonical dialect forms, and monotonic per-glyph physical erosion (`erosion`, `spalling`, `char`, `fracture`). Exposes `SurfaceArtifact` stripping all ground truth for compile-time no-peek safety. |
+| [`src/script.rs`](./src/script.rs) | Articulatory featural Unicode glyphs, aligned closed-border Unicode excavation/tablet plates (with IPA, canonical forms, active rules, and semantic drift under `--reveal`), and dynamically sized XML-escaped chiseled vector SVG museum plates with distinct manner motifs for stops, fricatives, nasals, rhotics, and laterals. |
+| [`src/decoder.rs`](./src/decoder.rs) | Shared-DP phonological feature-weighted Levenshtein alignment (honestly penalizing lacunae so erosion never inflates similarity), no-peek cognate mining, empirical sound-correspondence inference (including intact word-final deletions), automated comparative reconstruction (`--auto`), strict rule/proto parsing, active-divergent rule grading, and `DeciphermentRank` (`Initiate`, `Cataloger`, `Epigrapher`, `Champollion`). |
+| [`src/json.rs`](./src/json.rs) | Minimal pure-`std` deterministic JSON serializer with `-0.0` normalization, full string escaping, and sorted keys. |
 | [`src/cli.rs`](./src/cli.rs) / [`src/main.rs`](./src/main.rs) | Zero-dep CLI parser with explicit validation (usage errors exit `2`, runtime errors exit `1`). |
 
 ---
@@ -39,16 +39,16 @@ cargo build --release
 ### CLI Commands
 
 ```bash
-# Excavate a civilization (6 strata, dialect lineage, artifact catalog)
+# Excavate a civilization (6 strata, dialect lineage, semantic drift, artifact catalog)
 ./target/release/epigraph excavate --seed 2026 --damage 0.25
 
-# Inspect a weathered monument plate (add --reveal to expose ground truth & scribal history)
+# Inspect a weathered monument plate (add --reveal for IPA, canonical forms, rules & drift)
 ./target/release/epigraph inspect --seed 2026 --shard EP-005 --damage 0.25 --reveal
 
 # Mine candidate cognates strictly from damaged surface artifacts
 ./target/release/epigraph cognates --seed 2026 --damage 0.25 --limit 8
 
-# Run automated no-peek comparative reconstruction and grade against buried truth
+# Run automated no-peek comparative reconstruction and grade against active divergent rules
 ./target/release/epigraph decode --seed 2026 --damage 0.25 --auto
 
 # Grade your own decipherment hypotheses (supports --format json on all query commands)
@@ -71,75 +71,109 @@ Options shared across commands:
 ### `epigraph excavate --seed 2026 --damage 0.25`
 
 ```text
-╔══════════════════════════════════════════════════════════════════════════╗
-║  SITE: Old Rohil                         SEED: 2026                      ║
-║  SPAN: 800 yrs (2429 BCE → 1629 BCE)  DAMAGE:   25%  NUMERALS: base-20   ║
-╠══════════════════════════════════════════════════════════════════════════╣
-║  15-104cm │ Stratum I   [Late  ] │ C14: 1696±44 BCE │ Ruler: Boshehis-…  ║
-║           │ soil: dark alluvial topsoil      │ ≋ EP-011 (Lament)  ◫ EP…  ║
-║           │   yr  723: Great Drought (Highland)                          ║
-║           │   yr  800: Final Burial (Proto)                              ║
-╟───────────┴──────────────────────────────────────────────────────────────╢
-║ 104-207cm │ Stratum II  [Late  ] │ C14: 1830±34 BCE │ Ruler: Raretri-N…  ║
-║           │ soil: wind-blown terracotta loam │ ◉ EP-009 (Almanac)  ◫ E…  ║
-║           │   yr  543: Archive Fire (Coastal)                            ║
-╟───────────┴──────────────────────────────────────────────────────────────╢
-║ 207-310cm │ Stratum III [Middle] │ C14: 1963±45 BCE │ Ruler: Raretri-Pa  ║
-║           │ soil: calcareous limestone fill  │ ◫ EP-007 (Colophon)  ▤ …  ║
-║           │   yr  403: Trade Surplus (Highland)                          ║
-╟───────────┴──────────────────────────────────────────────────────────────╢
-║ 310-413cm │ Stratum IV  [Middle] │ C14: 2096±47 BCE │ Ruler: Bi-Nimtol…  ║
-║           │ soil: ash-laced mudbrick rubble  │ ◫ EP-005 (Colophon)  ◆ …  ║
-║           │   yr  310: Dialect Schism (Highland)                         ║
-║           │   yr  350: Boundary Treaty (Coastal)                         ║
-╟───────────┴──────────────────────────────────────────────────────────────╢
-║ 413-516cm │ Stratum V   [Early ] │ C14: 2230±33 BCE │ Ruler: Esus-Pa     ║
-║           │ soil: compacted ochre clay       │ ▤ EP-003 (Ledger)  ◉ EP…  ║
-║           │   yr  221: Trade Surplus (Coastal)                           ║
-╟───────────┴──────────────────────────────────────────────────────────────╢
-║ 516-619cm │ Stratum VI  [Early ] │ C14: 2363±34 BCE │ Ruler: Otan-Nimt…  ║
-║           │ soil: riverine silt & obsidian … │ ◆ EP-001 (Stele)  ≋ EP-…  ║
-║           │   yr    0: Founding (Proto)                                  ║
-║           │   yr   63: Temple Dedication (Proto)                         ║
-╚══════════════════════════════════════════════════════════════════════════╝
+╔══════════════════════════════════════════════════════════════════════════════════════════╗
+║  SITE: Old Rohil                                 SEED: 2026                              ║
+║  SPAN: 800 yrs (2429 BCE → 1629 BCE)  DAMAGE:   25%  NUMERALS: base-20                   ║
+╠══════════════════════════════════════════════════════════════════════════════════════════╣
+║  15-104cm │ Stratum I   [Late  ] │ C14: 1696±44 BCE │ Ruler: Boshehis-Po                 ║
+║           │ soil: dark alluvial topsoil                                                  ║
+║           │ finds: ≋ EP-011 (Lament)   ◫ EP-012 (Colophon)                               ║
+║           │   yr  723: Great Drought (Highland)                                          ║
+║           │   yr  800: Final Burial (Proto)                                              ║
+╟───────────┴──────────────────────────────────────────────────────────────────────────────╢
+║ 104-207cm │ Stratum II  [Late  ] │ C14: 1830±34 BCE │ Ruler: Raretri-Nimtolne            ║
+║           │ soil: wind-blown terracotta loam                                             ║
+║           │ finds: ◉ EP-009 (Almanac)   ◫ EP-010 (Colophon)                              ║
+║           │   yr  543: Archive Fire (Coastal)                                            ║
+╟───────────┴──────────────────────────────────────────────────────────────────────────────╢
+║ 207-310cm │ Stratum III [Middle] │ C14: 1963±45 BCE │ Ruler: Raretri-Pa                  ║
+║           │ soil: calcareous limestone fill                                              ║
+║           │ finds: ◫ EP-007 (Colophon)   ▤ EP-008 (Ledger)                               ║
+║           │   yr  403: Trade Surplus (Highland)                                          ║
+╟───────────┴──────────────────────────────────────────────────────────────────────────────╢
+║ 310-413cm │ Stratum IV  [Middle] │ C14: 2096±47 BCE │ Ruler: Bi-Nimtolne                 ║
+║           │ soil: ash-laced mudbrick rubble                                              ║
+║           │ finds: ◫ EP-005 (Colophon)   ◆ EP-006 (Stele)                                ║
+║           │   yr  310: Dialect Schism (Highland)                                         ║
+║           │   yr  350: Boundary Treaty (Coastal)                                         ║
+╟───────────┴──────────────────────────────────────────────────────────────────────────────╢
+║ 413-516cm │ Stratum V   [Early ] │ C14: 2230±33 BCE │ Ruler: Esus-Pa                     ║
+║           │ soil: compacted ochre clay                                                   ║
+║           │ finds: ▤ EP-003 (Ledger)   ◉ EP-004 (Almanac)                                ║
+║           │   yr  221: Trade Surplus (Coastal)                                           ║
+╟───────────┴──────────────────────────────────────────────────────────────────────────────╢
+║ 516-619cm │ Stratum VI  [Early ] │ C14: 2363±34 BCE │ Ruler: Otan-Nimtolne               ║
+║           │ soil: riverine silt & obsidian gravel                                        ║
+║           │ finds: ◆ EP-001 (Stele)   ≋ EP-002 (Lament)                                  ║
+║           │   yr    0: Founding (Proto)                                                  ║
+║           │   yr   63: Temple Dedication (Proto)                                         ║
+╚══════════════════════════════════════════════════════════════════════════════════════════╝
 Markers: ◆ Stele   ▤ Ledger   ◉ Almanac   ≋ Lament   ◫ Colophon
 
 DIALECT LINEAGE
   Old Rohil → Neril (Coastal)  |  Luli (Highland)
   Numeral System: base-20 (vigesimal)
   Eclipses Recorded: 14 (first: yr 18, 75% totality)
+  Semantic Drift: [Coastal] river→border  |  [Highland] shadow→ancestor
+
+ARTIFACT CATALOG (12 recovered shards)
+  EP-001 ◆ Stele    Stratum VI Proto    Basalt     dmg= 27.8%  Proto Royal Boundary Stele
+  EP-002 ≋ Lament   Stratum VI Proto    Sandstone  dmg= 18.3%  Proto Reed-House Lament
+  EP-003 ▤ Ledger   Stratum V  Coastal  Terracotta dmg= 15.2%  Coastal Granary Tribute Ledger
+  EP-004 ◉ Almanac  Stratum V  Highland Limestone  dmg= 20.4%  Highland Eclipse Almanac
+  EP-005 ◫ Colophon Stratum IV Coastal  Basalt     dmg= 26.9%  Bilingual Coastal Boundary Colophon
+  EP-006 ◆ Stele    Stratum IV Highland Limestone  dmg= 30.9%  Highland Royal Boundary Stele
+  EP-007 ◫ Colophon Stratum III Highland Limestone  dmg= 23.7%  Bilingual Highland Boundary Colophon
+  EP-008 ▤ Ledger   Stratum III Coastal  Terracotta dmg= 22.7%  Coastal Granary Tribute Ledger
+  EP-009 ◉ Almanac  Stratum II Coastal  Terracotta dmg= 24.1%  Coastal Eclipse Almanac
+  EP-010 ◫ Colophon Stratum II Coastal  Sandstone  dmg= 24.7%  Bilingual Coastal Boundary Colophon
+  EP-011 ≋ Lament   Stratum I  Highland Sandstone  dmg= 23.7%  Highland Reed-House Lament
+  EP-012 ◫ Colophon Stratum I  Highland Basalt     dmg= 20.0%  Bilingual Highland Boundary Colophon
+
+Inspect any monument with: epigraph inspect --seed 2026 --shard EP-005
 ```
 
 ### `epigraph inspect --seed 2026 --shard EP-005 --damage 0.25 --reveal`
 
 ```text
-┏━━ EP-005  ◫  [Basalt] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Title:   Bilingual Coastal Boundary Colophon
-┃ Horizon: Stratum IV (Middle / Coastal)  ·  Year 364  ·  C14: 2065±47 BCE
-┃ Damage:  29/107 slots illegible (27.1%)  ·  Copy gen: 1
-┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
-┃ INSCRIBED SURFACE (featural glyphs / transliteration):
-┃  L1  ▓∙⧖ · ∿▒◇╳⊤╳∙
-┃      [?il r?e?t?i]
-┃  L2  ▓◎⊓◎⊔△ · ⧖◇⩅○ · ⍉░▓∙ · ⌤∙⊤⧖╳
-┃      [?upuba leno g??i kitl?]
-┃
-┃ BILINGUAL COLOPHON REGISTER (Coastal ⇔ Highland):
-┃  P01  ⍉◇⊥∙ (gedi)  ⇔  ▓◇⊤▓ (?et?)
-┃  P02  ▒◎⊓◎⊔△ (?upuba)  ⇔  ⊤╳▒╳╳▒ (t?????)
-┃  P03  ⩀◇░∙ (me?i)  ⇔  ⩀◇▒∙ (me?i)
-┃  P04  ⍉∙ (gi)  ⇔  ⍉∙ (gi)
-┃  P05  ∿△∿▓⊤∿∙ (rar?tri)  ⇔  ∿∿○▒▓░∙ (rro???i)
-┃  P06  ⌤░⊤⧖◇ (k?tle)  ⇔  ⌤∙⊤╳░ (kit??)
-┃  P07  ⊤∙⧖ (til)  ⇔  ⊤∙⧖ (til)
-┃  P08  ∿△∿╳░╳▓⩅ (rar????n)  ⇔  ∿∿○⌤◎⩀∙⩅ (rrokumin)
-┃
-┃ Note: Parallel Neril (Coastal) / Luli (Highland) lexical key (8 paired glosses).
-┣━━ REVEALED GROUND TRUTH (hidden from solver) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
-┃  L1  til (border)  raertri (oath)
-┃  L2  tupuba (scribe)  leno (clay)  gedi (reed)  kitle (law)
-┃  Scribal gen 1: transposition — transposed 'r'/'e' in L1W2
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┏━━ EP-005  ◫  [Basalt] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Title:   Bilingual Coastal Boundary Colophon                                               ┃
+┃ Horizon: Stratum IV (Middle / Coastal)  ·  Year 364  ·  C14: 2065±47 BCE                   ┃
+┃ Damage:  25/93 slots illegible (26.9%)  ·  Copy gen: 1                                     ┃
+┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+┃ INSCRIBED SURFACE (featural glyphs / transliteration):                                     ┃
+┃  L1  ▓∙⧖ · ∿▒◇╳⊤╳∙                                                                         ┃
+┃      [?il r?e?t?i]                                                                         ┃
+┃  L2  ▓◎⊓◎⊔△ · ⧖◇⩅○ · ⍉░▓∙ · ⌤∙⊤⧖╳                                                          ┃
+┃      [?upuba leno g??i kitl?]                                                              ┃
+┃                                                                                            ┃
+┃ BILINGUAL COLOPHON REGISTER (Middle Coastal ⇔ Highland):                                   ┃
+┃  P01  ⩀◎⩀△ (muma)  ⇔  ▓◎⩀▓ (?um?)                                                          ┃
+┃  P02  ▒◇ (?e)  ⇔  ∿◇ (re)                                                                  ┃
+┃  P03  ◇⋉◎╳ (esu?)  ⇔  ▒╳╳▒ (????)                                                          ┃
+┃  P04  ⊢○░ (fo?)  ⇔  ⊢◎∿ (fur)                                                              ┃
+┃  P05  ▒⊥△⩅ (?dan)  ⇔  ◎⊤△⩅ (utan)                                                          ┃
+┃  P06  ⊓▓ (p?)  ⇔  ⊓△ (pa)                                                                  ┃
+┃  P07  ⊤∙∿⧖▒▓░ (tirl???)  ⇔  ⊤∙░⧖∙⋈∙ (ti?lishi)                                             ┃
+┃  P08  ⊢◇╳░⊓○ (fe??po)  ⇔  ⊢◇⊢∙⊓◎ (fefipu)                                                  ┃
+┃                                                                                            ┃
+┃ Note: Parallel Neril (Coastal) / Luli (Highland) lexical key (8 paired glosses).           ┃
+┣━━ REVEALED GROUND TRUTH (hidden from solver) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+┃ Post-copy pre-burial text (with IPA):                                                      ┃
+┃  L1  til /til/ (border)  raertri /raertri/ (oath)                                          ┃
+┃  L2  tupuba /tupuba/ (scribe)  leno /leno/ (clay)  gedi /ɡedi/ (reed)  kitle /kitle/ (law) ┃
+┃ Canonical dialect forms (prior to scribal copying):                                        ┃
+┃  L1  til (border)  raretri (oath)                                                          ┃
+┃  L2  tupuba (scribe)  leno (clay)  gedi (reed)  kitle (law)                                ┃
+┃ Scribal gen 1: transposition — transposed 'r'/'e' in L1W2                                  ┃
+┃ Active diachronic rules up to this horizon:                                                ┃
+┃  · [Early Proto] NasalAssimilation (n > ng / _[k,g])                                       ┃
+┃  · [Middle Coastal] Lenition (t > d / V_V)                                                 ┃
+┃  · [Middle Coastal] Lenition (k > g / V_V)                                                 ┃
+┃ Recorded semantic drift:                                                                   ┃
+┃  · [Coastal] river → border                                                                ┃
+┃  · [Highland] shadow → ancestor                                                            ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ```
 
 ### `epigraph decode --seed 2026 --damage 0.25 --auto`
@@ -148,28 +182,28 @@ DIALECT LINEAGE
 DECIPHERMENT REPORT — AUTO COMPARATIVE RECONSTRUCTION (no-peek)  (seed=2026, damage=25%)
 =======================================================================
 Observed Surface Correspondences (top 10):
-  o>u    count=6  conf=0.86  sources=[EP-007, EP-012]
-  a>o    count=5  conf=1.00  sources=[EP-007, EP-010, EP-012]
-  d>t    count=1  conf=1.00  sources=[EP-005]
-  o>r    count=1  conf=0.14  sources=[EP-010]
-  r>o    count=1  conf=0.14  sources=[EP-007]
+  o>u    count=9  conf=1.00  sources=[EP-005, EP-007, EP-010, EP-012]
+  d>t    count=2  conf=1.00  sources=[EP-005, EP-012]
+  gh>g   count=1  conf=1.00  sources=[EP-012]
+  r>o    count=1  conf=0.25  sources=[EP-012]
+  a>o    count=1  conf=0.20  sources=[EP-012]
 
-Rules:      2/8 matched (2 submitted)  |  P=1.000  R=0.250  F1=0.400
-Score:      0.400  →  Rank: Cataloger
-Matches:    a>o, o>u
+Rules:      2/6 matched (2 submitted)  |  P=1.000  R=0.333  F1=0.500
+Score:      0.500  →  Rank: Epigrapher
+Matches:    d>t (≈ t>d), o>u
 ```
 
 ---
 
 ## AI Software Factory Lifecycle
 
-This project was invented, specified, built, independently reviewed, and shipped autonomously following [Mastra's AI Software Factory](https://mastra.ai/articles/what-is-ai-software-factory) staged workflow:
+This project was invented, specified, built, independently reviewed, hardened, and shipped autonomously following [Mastra's AI Software Factory](https://mastra.ai/articles/what-is-ai-software-factory) staged workflow:
 
 1. **Intake** — [`.factory/01-intake.md`](./.factory/01-intake.md) · [Issue #1](https://github.com/MiguelGonzalezAlvarez/epigraph/issues/1)
 2. **Triage** — [`.factory/02-triage.md`](./.factory/02-triage.md)
 3. **Planning** — [`.factory/03-plan.md`](./.factory/03-plan.md)
 4. **Building & Verification** — [`.factory/04-build-evidence.md`](./.factory/04-build-evidence.md)
-5. **Independent PR Review** — [`.factory/05-review.md`](./.factory/05-review.md) *(added during Stage 5)*
+5. **Independent PR Review** — [`.factory/05-review.md`](./.factory/05-review.md) · [PR #2](https://github.com/MiguelGonzalezAlvarez/epigraph/pull/2)
 6. **Done & Cross-Run Learning** — [`ai-imagination-factory-ledger`](https://github.com/MiguelGonzalezAlvarez/ai-imagination-factory-ledger)
 
 ## License

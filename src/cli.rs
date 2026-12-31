@@ -9,7 +9,6 @@ use crate::decoder::{
     parse_rule_hypothesis, CognatePair, Correspondence, HypothesisScore,
 };
 use crate::json::JsonValue;
-use crate::phonology::PhonemeInventory;
 use crate::script::{render_strata_ascii, render_tablet_ascii, render_tablet_svg};
 use crate::{
     excavate, ExcavationSite, SiteConfig, DEFAULT_DAMAGE, DEFAULT_YEARS, MAX_YEARS, MIN_YEARS,
@@ -166,8 +165,24 @@ where
 
     let first = tokens[0].as_str();
     match first {
-        "help" | "-h" | "--help" => return Ok(Command::Help),
-        "-V" | "--version" | "version" => return Ok(Command::Version),
+        "help" | "-h" | "--help" => {
+            if tokens.len() > 1 {
+                return Err(CliError::usage(format!(
+                    "unexpected argument '{}' after '{first}'",
+                    tokens[1]
+                )));
+            }
+            return Ok(Command::Help);
+        }
+        "-V" | "--version" | "version" => {
+            if tokens.len() > 1 {
+                return Err(CliError::usage(format!(
+                    "unexpected argument '{}' after '{first}'",
+                    tokens[1]
+                )));
+            }
+            return Ok(Command::Version);
+        }
         _ => {}
     }
 
@@ -231,7 +246,7 @@ where
                         "--damage {raw} out of range: must be a finite float in 0.0..=1.0"
                     )));
                 }
-                config.damage = dmg;
+                config.damage = if dmg == 0.0 { 0.0 } else { dmg };
             }
             "--format" => {
                 let raw = next_val(&mut i, "--format")?;
@@ -272,7 +287,11 @@ where
                 protos.push(next_val(&mut i, "--proto")?);
             }
             "--out" if first == "export-svg" => {
-                out = Some(PathBuf::from(next_val(&mut i, "--out")?));
+                let raw = next_val(&mut i, "--out")?;
+                if raw.trim().is_empty() {
+                    return Err(CliError::usage("--out path must not be empty"));
+                }
+                out = Some(PathBuf::from(raw));
             }
             unknown => {
                 return Err(CliError::usage(format!(
@@ -355,12 +374,8 @@ pub fn run_command(cmd: Command) -> Result<String, CliError> {
                 ))
             })?;
             Ok(match format {
-                OutputFormat::Text => {
-                    render_tablet_ascii(artifact, &site.evolution.inventory, reveal)
-                }
-                OutputFormat::Json => {
-                    format_artifact_json(artifact, &site.evolution.inventory, reveal)
-                }
+                OutputFormat::Text => render_tablet_ascii(artifact, &site.evolution, reveal),
+                OutputFormat::Json => format_artifact_json(artifact, &site.evolution, reveal),
             })
         }
         Command::Cognates {
@@ -390,8 +405,16 @@ pub fn run_command(cmd: Command) -> Result<String, CliError> {
                 parsed_rules.push(parse_rule_hypothesis(r, inv).map_err(CliError::usage)?);
             }
             let mut parsed_protos = Vec::new();
+            let mut seen_concepts = std::collections::BTreeSet::new();
             for p in &protos {
-                parsed_protos.push(parse_proto_hypothesis(p, inv).map_err(CliError::usage)?);
+                let parsed = parse_proto_hypothesis(p, inv).map_err(CliError::usage)?;
+                if !seen_concepts.insert(parsed.concept.clone()) {
+                    return Err(CliError::usage(format!(
+                        "duplicate --proto hypothesis for concept '{}'",
+                        parsed.concept
+                    )));
+                }
+                parsed_protos.push(parsed);
             }
 
             let auto_res = if auto {
@@ -468,6 +491,15 @@ fn format_excavate_text(site: &ExcavationSite) -> String {
         site.history.eclipses[0].year,
         site.history.eclipses[0].magnitude_pct
     );
+    if !site.evolution.semantic_shifts.is_empty() {
+        let drifts: Vec<String> = site
+            .evolution
+            .semantic_shifts
+            .iter()
+            .map(|s| format!("[{}] {}→{}", s.dialect, s.concept, s.new_meaning))
+            .collect();
+        let _ = writeln!(out, "  Semantic Drift: {}", drifts.join("  |  "));
+    }
     let _ = writeln!(
         out,
         "\nARTIFACT CATALOG ({} recovered shards)",
@@ -541,6 +573,19 @@ fn format_excavate_json(site: &ExcavationSite) -> String {
         .map(|r| JsonValue::Str(r.describe(&site.evolution.inventory)))
         .collect();
 
+    let shifts_json: Vec<JsonValue> = site
+        .evolution
+        .semantic_shifts
+        .iter()
+        .map(|s| {
+            JsonValue::object([
+                ("dialect", JsonValue::Str(s.dialect.as_str().to_string())),
+                ("concept", JsonValue::Str(s.concept.to_string())),
+                ("new_meaning", JsonValue::Str(s.new_meaning.to_string())),
+            ])
+        })
+        .collect();
+
     let doc = JsonValue::object([
         ("seed", JsonValue::Uint(site.config.seed)),
         ("years", JsonValue::Uint(site.config.years as u64)),
@@ -568,15 +613,17 @@ fn format_excavate_json(site: &ExcavationSite) -> String {
         ("strata", JsonValue::Array(strata_json)),
         ("artifacts", JsonValue::Array(artifacts_json)),
         ("sound_shift_rules", JsonValue::Array(rules_json)),
+        ("semantic_shifts", JsonValue::Array(shifts_json)),
     ]);
     doc.to_json_pretty()
 }
 
 fn format_artifact_json(
     artifact: &crate::artifacts::Artifact,
-    inv: &PhonemeInventory,
+    evolution: &crate::phonology::LanguageEvolution,
     reveal: bool,
 ) -> String {
+    let inv = &evolution.inventory;
     let lines: Vec<JsonValue> = artifact
         .surface_lines
         .iter()
@@ -644,6 +691,7 @@ fn format_artifact_json(
                         .map(|(w, g)| {
                             JsonValue::object([
                                 ("form", JsonValue::Str(inv.render_ascii(w))),
+                                ("ipa", JsonValue::Str(inv.render_ipa(w))),
                                 ("gloss", JsonValue::Str((*g).to_string())),
                             ])
                         })
@@ -651,7 +699,45 @@ fn format_artifact_json(
                 )
             })
             .collect();
+        let canonical: Vec<JsonValue> = artifact
+            .canonical_lines
+            .iter()
+            .zip(artifact.ground_truth_glosses.iter())
+            .map(|(words, glosses)| {
+                JsonValue::Array(
+                    words
+                        .iter()
+                        .zip(glosses.iter())
+                        .map(|(w, g)| {
+                            JsonValue::object([
+                                ("form", JsonValue::Str(inv.render_ascii(w))),
+                                ("gloss", JsonValue::Str((*g).to_string())),
+                            ])
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        let rules_json: Vec<JsonValue> = evolution
+            .rules_for(artifact.epoch, artifact.dialect)
+            .into_iter()
+            .map(|r| JsonValue::Str(r.describe(inv)))
+            .collect();
+        let shifts_json: Vec<JsonValue> = evolution
+            .semantic_shifts
+            .iter()
+            .map(|s| {
+                JsonValue::object([
+                    ("dialect", JsonValue::Str(s.dialect.as_str().to_string())),
+                    ("concept", JsonValue::Str(s.concept.to_string())),
+                    ("new_meaning", JsonValue::Str(s.new_meaning.to_string())),
+                ])
+            })
+            .collect();
         fields.push(("ground_truth_lines", JsonValue::Array(truth)));
+        fields.push(("canonical_lines", JsonValue::Array(canonical)));
+        fields.push(("sound_shift_rules", JsonValue::Array(rules_json)));
+        fields.push(("semantic_shifts", JsonValue::Array(shifts_json)));
     }
 
     JsonValue::object(fields).to_json_pretty()
@@ -782,6 +868,9 @@ fn format_decode_text(
     if !score.matches.is_empty() {
         let _ = writeln!(out, "Matches:    {}", score.matches.join(", "));
     }
+    if !score.duplicates.is_empty() {
+        let _ = writeln!(out, "Duplicates: {}", score.duplicates.join(", "));
+    }
     if !score.misses.is_empty() {
         let _ = writeln!(out, "Unmatched:  {}", score.misses.join(", "));
     }
@@ -833,6 +922,17 @@ fn format_decode_json(
         (
             "matches",
             JsonValue::Array(score.matches.iter().cloned().map(JsonValue::Str).collect()),
+        ),
+        (
+            "duplicates",
+            JsonValue::Array(
+                score
+                    .duplicates
+                    .iter()
+                    .cloned()
+                    .map(JsonValue::Str)
+                    .collect(),
+            ),
         ),
         (
             "misses",

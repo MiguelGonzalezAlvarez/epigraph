@@ -194,7 +194,9 @@ pub struct Artifact {
     pub copy_generations: u32,
     /// Recorded ancient scribal copy edits.
     pub scribal_edits: Vec<ScribalEdit>,
-    /// Original pre-burial words (ground truth; hidden unless `--reveal`).
+    /// Uncorrupted canonical dialect words prior to scribal copying.
+    pub canonical_lines: Vec<Vec<Vec<PhonemeId>>>,
+    /// Post-copy pre-burial words actually carved onto the monument (hidden unless `--reveal`).
     pub ground_truth_lines: Vec<Vec<Vec<PhonemeId>>>,
     /// Semantic glosses corresponding to `ground_truth_lines` (hidden unless `--reveal`).
     pub ground_truth_glosses: Vec<Vec<&'static str>>,
@@ -332,6 +334,7 @@ pub fn generate_artifacts(
     ];
 
     let mut artifacts = Vec::with_capacity(plan.len());
+    let mut colophon_ordinal = 0usize;
     for (idx, (stratum_idx, kind, dialect, material)) in plan.into_iter().enumerate() {
         let shard_num = (idx + 1) as u64;
         let id = format!("EP-{shard_num:03}");
@@ -346,17 +349,24 @@ pub fn generate_artifacts(
             .founding_bce
             .saturating_sub(stratum.start_year + year_offset);
 
+        let cur_colophon_ord = if kind == ArtifactKind::Colophon {
+            let ord = colophon_ordinal;
+            colophon_ordinal += 1;
+            ord
+        } else {
+            0
+        };
         let (title, marginalia, raw_glosses, raw_colophon_concepts) = compose_inscription(
             rng,
             kind,
-            stratum.epoch,
             dialect,
             evolution,
             &history.eclipses,
             idx,
+            cur_colophon_ord,
         );
 
-        let mut truth_lines: Vec<Vec<Vec<PhonemeId>>> = raw_glosses
+        let canonical_lines: Vec<Vec<Vec<PhonemeId>>> = raw_glosses
             .iter()
             .map(|line| {
                 line.iter()
@@ -364,6 +374,7 @@ pub fn generate_artifacts(
                     .collect()
             })
             .collect();
+        let mut truth_lines = canonical_lines.clone();
 
         // Ancient scribal copying perturbation (independent of modern physical damage).
         let copy_generations = rng.range_u32(1, 3);
@@ -401,8 +412,8 @@ pub fn generate_artifacts(
         let colophon_pairs: Vec<ColophonPair> = raw_colophon_concepts
             .iter()
             .map(|&concept| {
-                let c_word = evolution.word(Epoch::Late, Dialect::Coastal, concept);
-                let h_word = evolution.word(Epoch::Late, Dialect::Highland, concept);
+                let c_word = evolution.word(stratum.epoch, Dialect::Coastal, concept);
+                let h_word = evolution.word(stratum.epoch, Dialect::Highland, concept);
                 let coastal = erode_word(&mut taph_rng, c_word, clamped_damage);
                 let highland = erode_word(&mut taph_rng, h_word, clamped_damage);
                 total_slots += coastal.slots.len() + highland.slots.len();
@@ -435,6 +446,7 @@ pub fn generate_artifacts(
             marginalia,
             copy_generations,
             scribal_edits,
+            canonical_lines,
             ground_truth_lines: truth_lines,
             ground_truth_glosses: raw_glosses,
             surface_lines,
@@ -451,11 +463,11 @@ pub fn generate_artifacts(
 fn compose_inscription(
     rng: &mut Rng,
     kind: ArtifactKind,
-    _epoch: Epoch,
     dialect: Dialect,
     evolution: &LanguageEvolution,
     eclipses: &[EclipseRecord],
     idx: usize,
+    colophon_ordinal: usize,
 ) -> (String, String, Vec<Vec<&'static str>>, Vec<&'static str>) {
     match kind {
         ArtifactKind::Stele => {
@@ -524,12 +536,11 @@ fn compose_inscription(
             (title, marginalia, lines, Vec::new())
         }
         ArtifactKind::Colophon => {
-            // Each Colophon exposes 8 deterministic core concepts side-by-side in Coastal & Highland.
-            let start = (idx * 5) % CORE_CONCEPTS.len();
-            let mut pairs = Vec::with_capacity(8);
-            for offset in 0..8 {
-                pairs.push(CORE_CONCEPTS[(start + offset * 3) % CORE_CONCEPTS.len()]);
-            }
+            // Disjoint 8-concept windows across the 48-word lexicon prevent double-counting.
+            let start = (colophon_ordinal * 12) % CORE_CONCEPTS.len();
+            let pairs: Vec<&'static str> = (0..8)
+                .map(|offset| CORE_CONCEPTS[(start + offset) % CORE_CONCEPTS.len()])
+                .collect();
             let lines = vec![
                 vec!["border", "oath"],
                 vec!["scribe", "clay", "reed", "law"],

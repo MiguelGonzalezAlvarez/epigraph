@@ -149,6 +149,8 @@ pub struct HypothesisScore {
     pub rank: DeciphermentRank,
     /// Detailed matched rule keys.
     pub matches: Vec<String>,
+    /// Redundant reverse-pair submissions referencing an already matched rule.
+    pub duplicates: Vec<String>,
     /// Detailed unmatched submitted rule keys.
     pub misses: Vec<String>,
 }
@@ -238,8 +240,45 @@ pub fn parse_proto_hypothesis(
     Ok(ProtoHypothesis { concept, form })
 }
 
+const GAP_COST: f64 = 0.65;
+const BOTH_LACUNA_COST: f64 = 0.50;
+const SINGLE_LACUNA_COST: f64 = 0.55;
+
+fn slot_sub_cost(a: Option<PhonemeId>, b: Option<PhonemeId>, inv: &PhonemeInventory) -> f64 {
+    match (a, b) {
+        (Some(pa), Some(pb)) => feature_distance(inv.get(pa), inv.get(pb)),
+        (None, None) => BOTH_LACUNA_COST,
+        _ => SINGLE_LACUNA_COST,
+    }
+}
+
+fn compute_dp(
+    a: &[Option<PhonemeId>],
+    b: &[Option<PhonemeId>],
+    inv: &PhonemeInventory,
+) -> Vec<Vec<f64>> {
+    let m = a.len();
+    let n = b.len();
+    let mut dp = vec![vec![0.0f64; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+        row[0] = (i as f64) * GAP_COST;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+        *cell = (j as f64) * GAP_COST;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let sub = dp[i - 1][j - 1] + slot_sub_cost(a[i - 1], b[j - 1], inv);
+            let del = dp[i - 1][j] + GAP_COST;
+            let ins = dp[i][j - 1] + GAP_COST;
+            dp[i][j] = del.min(ins).min(sub);
+        }
+    }
+    dp
+}
+
 /// Dynamic-programming feature-weighted edit distance normalized by sequence length.
-/// `None` represents a damaged lacuna wildcard with reduced substitution cost (`0.25`).
+/// `None` represents a damaged lacuna slot penalized honestly (never rewarded as a free match).
 pub fn weighted_edit_distance(
     a: &[Option<PhonemeId>],
     b: &[Option<PhonemeId>],
@@ -250,85 +289,87 @@ pub fn weighted_edit_distance(
     if m == 0 && n == 0 {
         return 0.0;
     }
-    let gap_cost = 0.65;
-    let mut dp = vec![vec![0.0f64; n + 1]; m + 1];
-    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
-        row[0] = (i as f64) * gap_cost;
-    }
-    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
-        *cell = (j as f64) * gap_cost;
-    }
-    for i in 1..=m {
-        for j in 1..=n {
-            let sub_cost = match (a[i - 1], b[j - 1]) {
-                (Some(pa), Some(pb)) => feature_distance(inv.get(pa), inv.get(pb)),
-                (None, None) => 0.0,
-                _ => 0.25,
-            };
-            let del = dp[i - 1][j] + gap_cost;
-            let ins = dp[i][j - 1] + gap_cost;
-            let sub = dp[i - 1][j - 1] + sub_cost;
-            dp[i][j] = del.min(ins).min(sub);
-        }
-    }
+    let dp = compute_dp(a, b, inv);
     dp[m][n] / (m.max(n) as f64)
 }
 
-/// Aligns two weathered words and returns matched `(Option<PhonemeId>, Option<PhonemeId>)` slots.
+#[derive(Debug, Clone, Copy)]
+enum AlignmentStep {
+    Sub(Option<PhonemeId>, Option<PhonemeId>),
+    GapLeft(Option<PhonemeId>),
+    GapRight(Option<PhonemeId>),
+}
+
+/// Aligns two weathered words and returns explicit substitution vs insertion/deletion steps.
 fn align_pair(
     a: &[Option<PhonemeId>],
     b: &[Option<PhonemeId>],
     inv: &PhonemeInventory,
-) -> Vec<(Option<PhonemeId>, Option<PhonemeId>)> {
+) -> Vec<AlignmentStep> {
     let m = a.len();
     let n = b.len();
-    let gap_cost = 0.65;
-    let mut dp = vec![vec![0.0f64; n + 1]; m + 1];
-    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
-        row[0] = (i as f64) * gap_cost;
-    }
-    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
-        *cell = (j as f64) * gap_cost;
-    }
-    for i in 1..=m {
-        for j in 1..=n {
-            let sub_cost = match (a[i - 1], b[j - 1]) {
-                (Some(pa), Some(pb)) => feature_distance(inv.get(pa), inv.get(pb)),
-                (None, None) => 0.0,
-                _ => 0.25,
-            };
-            dp[i][j] = (dp[i - 1][j] + gap_cost)
-                .min(dp[i][j - 1] + gap_cost)
-                .min(dp[i - 1][j - 1] + sub_cost);
-        }
-    }
+    let dp = compute_dp(a, b, inv);
 
     let mut aligned = Vec::with_capacity(m.max(n));
     let (mut i, mut j) = (m, n);
     while i > 0 || j > 0 {
         if i > 0 && j > 0 {
-            let sub_cost = match (a[i - 1], b[j - 1]) {
-                (Some(pa), Some(pb)) => feature_distance(inv.get(pa), inv.get(pb)),
-                (None, None) => 0.0,
-                _ => 0.25,
-            };
+            let sub_cost = slot_sub_cost(a[i - 1], b[j - 1], inv);
             if (dp[i][j] - (dp[i - 1][j - 1] + sub_cost)).abs() < 1e-9 {
-                aligned.push((a[i - 1], b[j - 1]));
+                aligned.push(AlignmentStep::Sub(a[i - 1], b[j - 1]));
                 i -= 1;
                 j -= 1;
                 continue;
             }
         }
-        if i > 0 && (dp[i][j] - (dp[i - 1][j] + gap_cost)).abs() < 1e-9 {
-            aligned.push((a[i - 1], None));
+        if i > 0 && (dp[i][j] - (dp[i - 1][j] + GAP_COST)).abs() < 1e-9 {
+            aligned.push(AlignmentStep::GapLeft(a[i - 1]));
             i -= 1;
         } else {
-            aligned.push((None, b[j - 1]));
+            aligned.push(AlignmentStep::GapRight(b[j - 1]));
             j -= 1;
         }
     }
     aligned.reverse();
     aligned
+}
+
+fn exact_edit_distance(a: &[PhonemeId], b: &[PhonemeId]) -> usize {
+    let m = a.len();
+    let n = b.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+        row[0] = i;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            dp[i][j] = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+        }
+    }
+    dp[m][n]
+}
+
+fn aligned_intact_matches(
+    a: &[Option<PhonemeId>],
+    b: &[Option<PhonemeId>],
+    inv: &PhonemeInventory,
+) -> usize {
+    align_pair(a, b, inv)
+        .into_iter()
+        .filter(|step| matches!(step, AlignmentStep::Sub(Some(pa), Some(pb)) if pa == pb))
+        .count()
 }
 
 /// Mines likely cognates strictly from weathered surface artifacts without ground-truth peeking.
@@ -351,7 +392,9 @@ pub fn mine_cognates(
                 pair.coastal.slots.iter().map(|s| s.phoneme()).collect();
             let sb: Vec<Option<PhonemeId>> =
                 pair.highland.slots.iter().map(|s| s.phoneme()).collect();
-            if sa.iter().all(Option::is_none) || sb.iter().all(Option::is_none) {
+            if sa.iter().filter(|x| x.is_some()).count() < 1
+                || sb.iter().filter(|x| x.is_some()).count() < 1
+            {
                 continue;
             }
             let fa = pair.coastal.render_ascii(inv);
@@ -411,7 +454,7 @@ pub fn mine_cognates(
             }
             let dist = weighted_edit_distance(&words[i].slots, &words[j].slots, inv);
             let sim = (1.0 - dist).clamp(0.0, 1.0);
-            if sim >= 0.58 {
+            if sim >= 0.58 && aligned_intact_matches(&words[i].slots, &words[j].slots, inv) >= 2 {
                 let (ka, kb) = if words[i].rendered <= words[j].rendered {
                     (&words[i].rendered, &words[j].rendered)
                 } else {
@@ -463,20 +506,44 @@ pub fn infer_correspondences(
             if ca.iter().all(Option::is_none) || ha.iter().all(Option::is_none) {
                 continue;
             }
-            // Only count intact-to-intact alignments (or exact gap with intact neighbor) to avoid noise from lacunae.
-            for (slot_a, slot_b) in align_pair(&ca, &ha, inv) {
-                let (Some(pa), Some(pb)) = (slot_a, slot_b) else {
-                    continue;
-                };
-                let sa = inv.get(pa).ascii.to_string();
-                let sb = inv.get(pb).ascii.to_string();
-                *source_totals.entry(sa.clone()).or_insert(0) += 1;
-                if sa != sb {
-                    let entry = counts
-                        .entry((sa, sb))
-                        .or_insert_with(|| (0, BTreeSet::new()));
-                    entry.0 += 1;
-                    entry.1.insert(art.id.clone());
+            let steps = align_pair(&ca, &ha, inv);
+            let last_idx = steps.len().saturating_sub(1);
+            let intact_ends =
+                ca.last().is_some_and(Option::is_some) && ha.last().is_some_and(Option::is_some);
+
+            for (idx, step) in steps.into_iter().enumerate() {
+                match step {
+                    AlignmentStep::Sub(Some(pa), Some(pb)) => {
+                        let sa = inv.get(pa).ascii.to_string();
+                        let sb = inv.get(pb).ascii.to_string();
+                        *source_totals.entry(sa.clone()).or_insert(0) += 1;
+                        if sa != sb {
+                            let entry = counts
+                                .entry((sa, sb))
+                                .or_insert_with(|| (0, BTreeSet::new()));
+                            entry.0 += 1;
+                            entry.1.insert(art.id.clone());
+                        }
+                    }
+                    AlignmentStep::GapLeft(Some(pa)) if idx == last_idx && intact_ends => {
+                        let sa = inv.get(pa).ascii.to_string();
+                        *source_totals.entry(sa.clone()).or_insert(0) += 1;
+                        let entry = counts
+                            .entry((sa, "0".to_string()))
+                            .or_insert_with(|| (0, BTreeSet::new()));
+                        entry.0 += 1;
+                        entry.1.insert(art.id.clone());
+                    }
+                    AlignmentStep::GapRight(Some(pb)) if idx == last_idx && intact_ends => {
+                        let sb = inv.get(pb).ascii.to_string();
+                        *source_totals.entry(sb.clone()).or_insert(0) += 1;
+                        let entry = counts
+                            .entry((sb, "0".to_string()))
+                            .or_insert_with(|| (0, BTreeSet::new()));
+                        entry.0 += 1;
+                        entry.1.insert(art.id.clone());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -514,10 +581,12 @@ pub fn auto_reconstruct(
 ) -> AutoReconstruction {
     let cognates = mine_cognates(surfaces, inv, 16);
     let correspondences = infer_correspondences(surfaces, inv);
-    // Select strong recurring divergences as proposed rules (bounded cleanly).
+    // Select strong recurring divergences (including word-final deletion) as proposed rules.
     let proposed_rules: Vec<RuleHypothesis> = correspondences
         .iter()
-        .filter(|c| c.count >= 2 && c.confidence >= 0.12)
+        .filter(|c| {
+            (c.count >= 2 && c.confidence >= 0.12) || (c.target == "0" && c.confidence >= 0.25)
+        })
         .take(10)
         .map(|c| RuleHypothesis {
             source: c.source.clone(),
@@ -540,14 +609,11 @@ pub fn grade_hypotheses(
 ) -> HypothesisScore {
     let inv = &evolution.inventory;
 
-    // Build ground-truth rule keys (include both directed `src>dst` and reverse `dst>src`
-    // because dialect-comparison solvers observe Coastal vs Highland without knowing Proto direction).
+    // Evaluate against active, dialect-divergent single-segment rules (excluding shared
+    // Proto rules and vacuous rules that never change any word in the lexicon).
     let mut truth_keys = BTreeSet::new();
     let mut reverse_to_canonical = BTreeMap::new();
-    for rule in &evolution.rules {
-        if rule.kind == crate::phonology::RuleKind::Metathesis {
-            continue;
-        }
+    for rule in evolution.active_divergent_rules() {
         let key = rule.core_key(inv);
         truth_keys.insert(key.clone());
         let src = inv.get(rule.source).ascii;
@@ -561,17 +627,21 @@ pub fn grade_hypotheses(
     let unique_submitted: BTreeSet<String> = rules.iter().map(RuleHypothesis::key).collect();
     let mut matched_truth = BTreeSet::new();
     let mut matches = Vec::new();
+    let mut duplicates = Vec::new();
     let mut misses = Vec::new();
 
     for key in &unique_submitted {
         if truth_keys.contains(key) {
-            matched_truth.insert(key.clone());
-            matches.push(key.clone());
+            if matched_truth.insert(key.clone()) {
+                matches.push(key.clone());
+            } else {
+                duplicates.push(format!("{key} (dup)"));
+            }
         } else if let Some(canon) = reverse_to_canonical.get(key) {
             if matched_truth.insert(canon.clone()) {
                 matches.push(format!("{key} (≈ {canon})"));
             } else {
-                matches.push(format!("{key} (dup {canon})"));
+                duplicates.push(format!("{key} (dup {canon})"));
             }
         } else {
             misses.push(key.clone());
@@ -598,7 +668,8 @@ pub fn grade_hypotheses(
         2.0 * precision * recall / (precision + recall)
     };
 
-    // Score proto-word reconstructions using phonological feature similarity.
+    // Blend exact phoneme Levenshtein similarity and articulatory feature similarity
+    // so unrelated guesses do not inflate into high decipherment ranks.
     let mut proto_sum = 0.0;
     let mut proto_evaluated = 0usize;
     let mut seen_concepts = BTreeSet::new();
@@ -610,8 +681,12 @@ pub fn grade_hypotheses(
             if let Some(guess_word) = inv.parse_ascii_word(&ph.form) {
                 let ta: Vec<Option<PhonemeId>> = truth_word.iter().copied().map(Some).collect();
                 let ga: Vec<Option<PhonemeId>> = guess_word.iter().copied().map(Some).collect();
-                let dist = weighted_edit_distance(&ta, &ga, inv);
-                proto_sum += (1.0 - dist).clamp(0.0, 1.0);
+                let feat_sim = (1.0 - weighted_edit_distance(&ta, &ga, inv)).clamp(0.0, 1.0);
+                let max_len = truth_word.len().max(guess_word.len()).max(1) as f64;
+                let exact_sim = (1.0
+                    - (exact_edit_distance(truth_word, &guess_word) as f64 / max_len))
+                    .clamp(0.0, 1.0);
+                proto_sum += 0.5 * exact_sim + 0.5 * feat_sim;
                 proto_evaluated += 1;
             }
         }
@@ -643,6 +718,7 @@ pub fn grade_hypotheses(
         overall_score,
         rank: DeciphermentRank::from_score(overall_score),
         matches,
+        duplicates,
         misses,
     }
 }
@@ -733,12 +809,7 @@ mod tests {
             years: 800,
             damage: 0.0,
         });
-        let truth_rule = site
-            .evolution
-            .rules
-            .iter()
-            .find(|r| r.kind != crate::phonology::RuleKind::Metathesis)
-            .unwrap();
+        let truth_rule = site.evolution.active_divergent_rules()[0];
         let key = truth_rule.core_key(&site.evolution.inventory);
         let parsed = parse_rule_hypothesis(&key, &site.evolution.inventory).unwrap();
         let score = grade_hypotheses(

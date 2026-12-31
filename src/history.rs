@@ -79,7 +79,7 @@ pub struct EclipseRecord {
     pub year: u32,
     /// Saros cycle index.
     pub cycle_index: u32,
-    /// Approximate totality magnitude percentage (`55..=100`).
+    /// Approximate totality magnitude percentage (`58..=100`).
     pub magnitude_pct: u32,
     /// Associated prophetic omen.
     pub omen: &'static str,
@@ -133,7 +133,8 @@ pub fn simulate_history(
     total_years: u32,
     evolution: &LanguageEvolution,
 ) -> CivilizationHistory {
-    let founding_bce = 1800 + rng.range_u32(0, 1400);
+    let base_bce = total_years.saturating_add(500).max(1800);
+    let founding_bce = base_bce + rng.range_u32(0, 1400);
     let soils = [
         "riverine silt & obsidian gravel",
         "compacted ochre clay",
@@ -314,7 +315,7 @@ pub fn simulate_history(
             magnitude_pct,
             omen,
         });
-        year += 54 + rng.range_u32(0, 9); // triple-Saros exeligmos rhythm (~54-62 yrs)
+        year += 54 + rng.range_u32(0, 9); // triple-Saros exeligmos rhythm (54..=63 yrs)
         cycle += 1;
     }
     if eclipses.is_empty() {
